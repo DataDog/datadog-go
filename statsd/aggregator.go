@@ -236,12 +236,16 @@ func (a *aggregator) flushMetrics() []metric {
 	return metrics
 }
 
+// Contexts are built as "name", "name:tags", "name:card|" or "name:card|tags".
+// The cardinality is always followed by cardSeparatorSymbol, so a metric with
+// only a cardinality ("name:low|") never shares a context with the same
+// metric tagged with a tag spelled like that cardinality ("name:low").
 func getContextLength(name string, tags []string, cardString string) int {
 	if len(tags) == 0 {
 		if cardString == "" {
 			return len(name)
 		}
-		return len(name) + len(nameSeparatorSymbol) + len(cardString)
+		return len(name) + len(nameSeparatorSymbol) + len(cardString) + len(cardSeparatorSymbol)
 	}
 
 	n := len(name) + len(nameSeparatorSymbol) + len(tagSeparatorSymbol)*(len(tags)-1)
@@ -264,6 +268,7 @@ func appendContextAndHash(buf []byte, name string, tags []string, cardString str
 		}
 		buf, h = appendString32(buf, h, nameSeparatorSymbol)
 		buf, h = appendString32(buf, h, cardString)
+		buf, h = appendString32(buf, h, cardSeparatorSymbol)
 		return buf, h
 	}
 
@@ -290,6 +295,7 @@ func appendContext(buf []byte, name string, tags []string, cardString string) ([
 		}
 		buf = append(buf, nameSeparatorSymbol...)
 		buf = append(buf, cardString...)
+		buf = append(buf, cardSeparatorSymbol...)
 		return buf, tagsStart
 	}
 
