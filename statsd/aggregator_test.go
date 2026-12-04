@@ -1,6 +1,7 @@
 package statsd
 
 import (
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -500,30 +501,88 @@ func TestAggregatorSampleNoTagsWithCardinality(t *testing.T) {
 		a.gauge("gaugeTest", 21, nil, CardinalityLow)
 		gauges := getAllGauges(a)
 		assert.Len(t, gauges, 1)
-		assert.Contains(t, gauges, "gaugeTest:low")
+		assert.Contains(t, gauges, "gaugeTest:low|")
 
 		a.count("countTest", 21, nil, CardinalityLow)
 		counts := getAllCounts(a)
 		assert.Len(t, counts, 1)
-		assert.Contains(t, counts, "countTest:low")
+		assert.Contains(t, counts, "countTest:low|")
 
 		a.set("setTest", "value1", nil, CardinalityLow)
 		sets := getAllSets(a)
 		assert.Len(t, sets, 1)
-		assert.Contains(t, sets, "setTest:low")
+		assert.Contains(t, sets, "setTest:low|")
 
 		a.histogram("histogramTest", 21, nil, 1, CardinalityLow)
 		assert.Len(t, a.histograms.values, 1)
-		assert.Contains(t, a.histograms.values, "histogramTest:low")
+		assert.Contains(t, a.histograms.values, "histogramTest:low|")
 
 		a.distribution("distributionTest", 21, nil, 1, CardinalityLow)
 		assert.Len(t, a.distributions.values, 1)
-		assert.Contains(t, a.distributions.values, "distributionTest:low")
+		assert.Contains(t, a.distributions.values, "distributionTest:low|")
 
 		a.timing("timingTest", 21, nil, 1, CardinalityLow)
 		assert.Len(t, a.timings.values, 1)
-		assert.Contains(t, a.timings.values, "timingTest:low")
+		assert.Contains(t, a.timings.values, "timingTest:low|")
 	}
+}
+
+// A metric sent with only a cardinality and the same metric sent with a tag
+// spelled like that cardinality are different contexts and must be flushed
+// separately.
+func TestAggregatorCardinalityDoesNotCollideWithTag(t *testing.T) {
+	a := newAggregator(nil, 0, 8)
+	tags := []string{"low"}
+
+	a.gauge("gaugeTest", 1, nil, CardinalityLow)
+	a.gauge("gaugeTest", 2, tags, CardinalityNotSet)
+	a.count("countTest", 1, nil, CardinalityLow)
+	a.count("countTest", 2, tags, CardinalityNotSet)
+	a.set("setTest", "value1", nil, CardinalityLow)
+	a.set("setTest", "value2", tags, CardinalityNotSet)
+	a.histogram("histogramTest", 1, nil, 1, CardinalityLow)
+	a.histogram("histogramTest", 2, tags, 1, CardinalityNotSet)
+	a.distribution("distributionTest", 1, nil, 1, CardinalityLow)
+	a.distribution("distributionTest", 2, tags, 1, CardinalityNotSet)
+	a.timing("timingTest", 1, nil, 1, CardinalityLow)
+	a.timing("timingTest", 2, tags, 1, CardinalityNotSet)
+
+	type sample struct {
+		name        string
+		tags        string
+		cardinality Cardinality
+		value       string
+	}
+	var got []sample
+	for _, m := range a.flushMetrics() {
+		s := sample{name: m.name, tags: m.stags + strings.Join(m.tags, ","), cardinality: m.cardinality}
+		switch m.metricType {
+		case gauge:
+			s.value = fmt.Sprint(m.fvalue)
+		case count:
+			s.value = fmt.Sprint(m.ivalue)
+		case set:
+			s.value = m.svalue
+		default:
+			s.value = fmt.Sprint(m.fvalues)
+		}
+		got = append(got, s)
+	}
+
+	assert.ElementsMatch(t, []sample{
+		{"gaugeTest", "", CardinalityLow, "1"},
+		{"gaugeTest", "low", CardinalityNotSet, "2"},
+		{"countTest", "", CardinalityLow, "1"},
+		{"countTest", "low", CardinalityNotSet, "2"},
+		{"setTest", "", CardinalityLow, "value1"},
+		{"setTest", "low", CardinalityNotSet, "value2"},
+		{"histogramTest", "", CardinalityLow, "[1]"},
+		{"histogramTest", "low", CardinalityNotSet, "[2]"},
+		{"distributionTest", "", CardinalityLow, "[1]"},
+		{"distributionTest", "low", CardinalityNotSet, "[2]"},
+		{"timingTest", "", CardinalityLow, "[1]"},
+		{"timingTest", "low", CardinalityNotSet, "[2]"},
+	}, got)
 }
 
 func TestAggregatorCardinalityPreservation(t *testing.T) {
