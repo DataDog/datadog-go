@@ -260,6 +260,38 @@ func TestWorkerDistributionAggregated(t *testing.T) {
 	)
 }
 
+func TestWorkerAggregatedRateSize(t *testing.T) {
+	for _, tc := range []struct {
+		rate float64
+		wire string
+	}{
+		{0.5, "0.5"},
+		{1e-20, "0.00000000000000000001"},
+	} {
+		t.Run(tc.wire, func(t *testing.T) {
+			suffix := "|d|@" + tc.wire + "|#env:test\n"
+			// Each payload fits one value exactly. Both must survive the split.
+			_, s, w := initWorker(len("latency:1" + suffix))
+			err := w.processMetric(metric{
+				metricType: distributionAggregated,
+				name:       "latency",
+				fvalues:    []float64{1, 2},
+				stags:      "env:test",
+				rate:       tc.rate,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.flush()
+			if !assert.Len(t, s.queue, 2) {
+				return
+			}
+			assert.Equal(t, "latency:1"+suffix, string((<-s.queue).buffer))
+			assert.Equal(t, "latency:2"+suffix, string((<-s.queue).buffer))
+		})
+	}
+}
+
 func TestWorkerDistributionAggregatedMultiple(t *testing.T) {
 	_, s, w := initWorker(100)
 
