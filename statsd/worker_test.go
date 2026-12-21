@@ -260,6 +260,41 @@ func TestWorkerDistributionAggregated(t *testing.T) {
 	)
 }
 
+func TestWorkerAggregateRetry(t *testing.T) {
+	const first = "latency:1|d|#env:test\n"
+	for _, tc := range []struct {
+		name    string
+		batches [][]float64
+		wantErr error
+	}{
+		// A full packet must be flushed to make room for the next batch.
+		{"full packet", [][]float64{{1}, {2}}, nil},
+		// The first two values each fill a packet. The last cannot fit even
+		// in an empty packet, so replaying the batch would duplicate both.
+		{"oversized after split", [][]float64{{1, 2, 3.75}}, errBufferFull},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, s, w := initWorker(len(first))
+			for _, values := range tc.batches {
+				err := w.processMetric(metric{
+					metricType: distributionAggregated,
+					name:       "latency",
+					fvalues:    values,
+					stags:      "env:test",
+					rate:       1,
+				})
+				assert.Equal(t, tc.wantErr, err)
+			}
+			w.flush()
+			if !assert.Len(t, s.queue, 2) {
+				return
+			}
+			assert.Equal(t, first, string((<-s.queue).buffer))
+			assert.Equal(t, "latency:2|d|#env:test\n", string((<-s.queue).buffer))
+		})
+	}
+}
+
 func TestWorkerAggregatedRateSize(t *testing.T) {
 	for _, tc := range []struct {
 		rate float64

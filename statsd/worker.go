@@ -73,7 +73,9 @@ func (w *worker) processMetric(m metric) error {
 	}
 	w.Lock()
 	var err error
-	if err = w.writeMetricUnsafe(m); err == errBufferFull {
+	// Only retry if flushing can make room. An aggregate can already have
+	// queued a prefix before the next value fails on an empty buffer.
+	if err = w.writeMetricUnsafe(m); err == errBufferFull && len(w.buffer.bytes()) > 0 {
 		w.flushUnsafe()
 		err = w.writeMetricUnsafe(m)
 	}
