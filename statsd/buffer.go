@@ -80,6 +80,12 @@ func (b *statsdBuffer) writeAggregated(metricSymbol []byte, namespace string, gl
 		return 0, errBufferFull
 	}
 
+	// Fixed-point rates can be longer than 18 bytes. Reserve exactly the
+	// bytes we will append, keeping common rates on the stack.
+	var rateBuf [32]byte
+	encodedRate := appendRate(rateBuf[:0], rate)
+	tagSize += len(encodedRate)
+
 	// Augment tagSize with trailing fields the caller's extraSize estimate omits.
 	if len(containerID) > 0 {
 		tagSize += 3 + len(containerID) // "|c:" + containerID
@@ -128,7 +134,7 @@ func (b *statsdBuffer) writeAggregated(metricSymbol []byte, namespace string, gl
 
 	b.buffer = append(b.buffer, '|')
 	b.buffer = append(b.buffer, metricSymbol...)
-	b.buffer = appendRate(b.buffer, rate)
+	b.buffer = append(b.buffer, encodedRate...)
 	b.buffer = appendTagsAggregated(b.buffer, globalTags, tags)
 	b.buffer = appendContainerID(b.buffer, containerID)
 	b.buffer = appendExternalEnv(b.buffer, originDetection)
