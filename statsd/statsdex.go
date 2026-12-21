@@ -297,7 +297,7 @@ type ClientEx struct {
 	aggExtended           *aggregator
 	options               []Option
 	addrOption            string
-	isClosed              bool
+	isClosed              uint32
 	errorOnBlockedChannel bool
 	errorHandler          ErrorHandler
 	originDetection       bool
@@ -602,11 +602,24 @@ func (c *ClientEx) watch() {
 // Flush forces a flush of all the queued dogstatsd payloads This method is
 // blocking and will not return until everything is sent through the network.
 // In mutexMode, this will also block sampling new data to the client while the
-// workers and sender are flushed.
+// workers and sender are flushed. Flush is a no-op after Close.
 func (c *ClientEx) Flush() error {
 	if c == nil {
 		return ErrNoClient
 	}
+
+	// Close must not stop the sender while a flush is moving metrics
+	// from the aggregator to the workers.
+	c.closerLock.Lock()
+	defer c.closerLock.Unlock()
+	if !c.IsClosed() {
+		c.flush()
+	}
+	return nil
+}
+
+// flush requires closerLock, including for the final flush in Close.
+func (c *ClientEx) flush() {
 	if c.agg != nil {
 		c.agg.flush()
 	}
@@ -618,14 +631,12 @@ func (c *ClientEx) Flush() error {
 	// Now that the worker are pause the sender can flush the queue between
 	// worker and senders
 	c.sender.flush()
-	return nil
 }
 
 // IsClosed returns if the client has been closed.
 func (c *ClientEx) IsClosed() bool {
-	c.closerLock.Lock()
-	defer c.closerLock.Unlock()
-	return c.isClosed
+	// A writer or error handler may query the client during a flush.
+	return atomic.LoadUint32(&c.isClosed) != 0
 }
 
 func (c *ClientEx) flushTelemetryMetrics(t *Telemetry) {
@@ -892,7 +903,7 @@ func (c *ClientEx) Close() error {
 	c.closerLock.Lock()
 	defer c.closerLock.Unlock()
 
-	if c.isClosed {
+	if c.IsClosed() {
 		return nil
 	}
 
@@ -921,10 +932,10 @@ func (c *ClientEx) Close() error {
 	// Wait for the threads to stop
 	c.wg.Wait()
 
-	c.Flush()
-
-	c.isClosed = true
-	return c.sender.close()
+	c.flush()
+	err := c.sender.close()
+	atomic.StoreUint32(&c.isClosed, 1)
+	return err
 }
 
 func (*ClientEx) private() {

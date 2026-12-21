@@ -148,7 +148,7 @@ func CloneWithExtraOptions(c *Client, options ...Option) (*Client, error) {
 // Flush forces a flush of all the queued dogstatsd payloads This method is
 // blocking and will not return until everything is sent through the network.
 // In mutexMode, this will also block sampling new data to the client while the
-// workers and sender are flushed.
+// workers and sender are flushed. Flush is a no-op after Close.
 func (c *Client) Flush() error {
 	if c == nil {
 		return ErrNoClient
