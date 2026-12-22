@@ -438,8 +438,9 @@ func (w *customWriter) GetTransportName() string {
 	return writerNameCustom
 }
 
-// NewWithWriter creates a new ClientEx with given writer. Writer is a
-// io.WriteCloser
+// NewWithWriterEx creates a new ClientEx with the given writer.
+// The writer must not call back into this client from Write or Close.
+// Flush and Close can hold client locks while waiting for the writer.
 func NewWithWriterEx(w io.WriteCloser, options ...Option) (*ClientEx, error) {
 	o, err := resolveOptions(options)
 	if err != nil {
@@ -602,11 +603,24 @@ func (c *ClientEx) watch() {
 // Flush forces a flush of all the queued dogstatsd payloads This method is
 // blocking and will not return until everything is sent through the network.
 // In mutexMode, this will also block sampling new data to the client while the
-// workers and sender are flushed.
+// workers and sender are flushed. Flush is a no-op after Close.
 func (c *ClientEx) Flush() error {
 	if c == nil {
 		return ErrNoClient
 	}
+
+	// Close must not stop the sender while a flush is moving metrics
+	// from the aggregator to the workers.
+	c.closerLock.Lock()
+	defer c.closerLock.Unlock()
+	if !c.isClosed {
+		c.flush()
+	}
+	return nil
+}
+
+// flush requires closerLock, including for the final flush in Close.
+func (c *ClientEx) flush() {
 	if c.agg != nil {
 		c.agg.flush()
 	}
@@ -618,7 +632,6 @@ func (c *ClientEx) Flush() error {
 	// Now that the worker are pause the sender can flush the queue between
 	// worker and senders
 	c.sender.flush()
-	return nil
 }
 
 // IsClosed returns if the client has been closed.
@@ -921,8 +934,7 @@ func (c *ClientEx) Close() error {
 	// Wait for the threads to stop
 	c.wg.Wait()
 
-	c.Flush()
-
+	c.flush()
 	c.isClosed = true
 	return c.sender.close()
 }
