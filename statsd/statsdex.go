@@ -297,7 +297,7 @@ type ClientEx struct {
 	aggExtended           *aggregator
 	options               []Option
 	addrOption            string
-	isClosed              uint32
+	isClosed              bool
 	errorOnBlockedChannel bool
 	errorHandler          ErrorHandler
 	originDetection       bool
@@ -438,8 +438,9 @@ func (w *customWriter) GetTransportName() string {
 	return writerNameCustom
 }
 
-// NewWithWriter creates a new ClientEx with given writer. Writer is a
-// io.WriteCloser
+// NewWithWriterEx creates a new ClientEx with the given writer.
+// The writer must not call back into this client from Write or Close.
+// Flush and Close can hold client locks while waiting for the writer.
 func NewWithWriterEx(w io.WriteCloser, options ...Option) (*ClientEx, error) {
 	o, err := resolveOptions(options)
 	if err != nil {
@@ -612,7 +613,7 @@ func (c *ClientEx) Flush() error {
 	// from the aggregator to the workers.
 	c.closerLock.Lock()
 	defer c.closerLock.Unlock()
-	if !c.IsClosed() {
+	if !c.isClosed {
 		c.flush()
 	}
 	return nil
@@ -635,8 +636,9 @@ func (c *ClientEx) flush() {
 
 // IsClosed returns if the client has been closed.
 func (c *ClientEx) IsClosed() bool {
-	// A writer or error handler may query the client during a flush.
-	return atomic.LoadUint32(&c.isClosed) != 0
+	c.closerLock.Lock()
+	defer c.closerLock.Unlock()
+	return c.isClosed
 }
 
 func (c *ClientEx) flushTelemetryMetrics(t *Telemetry) {
@@ -903,7 +905,7 @@ func (c *ClientEx) Close() error {
 	c.closerLock.Lock()
 	defer c.closerLock.Unlock()
 
-	if c.IsClosed() {
+	if c.isClosed {
 		return nil
 	}
 
@@ -933,9 +935,8 @@ func (c *ClientEx) Close() error {
 	c.wg.Wait()
 
 	c.flush()
-	err := c.sender.close()
-	atomic.StoreUint32(&c.isClosed, 1)
-	return err
+	c.isClosed = true
+	return c.sender.close()
 }
 
 func (*ClientEx) private() {
