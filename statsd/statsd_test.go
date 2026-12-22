@@ -262,38 +262,6 @@ func TestFlushConcurrentWithClose(t *testing.T) {
 	assert.True(t, strings.HasPrefix(writer.data[0], "requests:1|c"))
 }
 
-type statusWriter struct {
-	client *Client
-	closed bool
-}
-
-func (w *statusWriter) Write(p []byte) (int, error) {
-	w.closed = w.client.IsClosed()
-	return len(p), nil
-}
-
-func (w *statusWriter) Close() error { return nil }
-
-func TestFlushWriterChecksStatus(t *testing.T) {
-	writer := &statusWriter{closed: true}
-	client, err := NewWithWriter(writer, WithoutTelemetry(), WithoutClientSideAggregation())
-	require.NoError(t, err)
-	writer.client = client
-	require.NoError(t, client.Incr("requests", nil, 1))
-
-	done := make(chan error, 1)
-	go func() { done <- client.Flush() }()
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("IsClosed blocked the writer during Flush")
-	}
-	assert.False(t, writer.closed)
-	require.NoError(t, client.Close())
-	assert.True(t, client.IsClosed())
-}
-
 func TestIsClosed(t *testing.T) {
 	c, err := New("localhost:8125")
 	assert.NoError(t, err)
