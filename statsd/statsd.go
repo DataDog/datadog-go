@@ -116,8 +116,9 @@ func New(addr string, options ...Option) (*Client, error) {
 	}, nil
 }
 
-// NewWithWriter creates a new Client with given writer. Writer is a
-// io.WriteCloser
+// NewWithWriter creates a new Client with the given writer.
+// The writer must not call back into this client from Write or Close.
+// Flush and Close can hold client locks while waiting for the writer.
 func NewWithWriter(w io.WriteCloser, options ...Option) (*Client, error) {
 	clientEx, err := NewWithWriterEx(w, options...)
 	if err != nil {
