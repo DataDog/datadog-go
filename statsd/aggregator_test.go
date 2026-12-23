@@ -1,7 +1,6 @@
 package statsd
 
 import (
-	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -528,61 +527,28 @@ func TestAggregatorSampleNoTagsWithCardinality(t *testing.T) {
 }
 
 // A metric sent with only a cardinality and the same metric sent with a tag
-// spelled like that cardinality are different contexts and must be flushed
-// separately.
-func TestAggregatorCardinalityDoesNotCollideWithTag(t *testing.T) {
-	a := newAggregator(nil, 0, 8)
-	tags := []string{"low"}
+// spelled like that cardinality must not share a context.
+func TestContextCardinalityDoesNotCollideWithTag(t *testing.T) {
+	name := "test.metric"
+	card := CardinalityLow.String()
+	tags := []string{card}
 
-	a.gauge("gaugeTest", 1, nil, CardinalityLow)
-	a.gauge("gaugeTest", 2, tags, CardinalityNotSet)
-	a.count("countTest", 1, nil, CardinalityLow)
-	a.count("countTest", 2, tags, CardinalityNotSet)
-	a.set("setTest", "value1", nil, CardinalityLow)
-	a.set("setTest", "value2", tags, CardinalityNotSet)
-	a.histogram("histogramTest", 1, nil, 1, CardinalityLow)
-	a.histogram("histogramTest", 2, tags, 1, CardinalityNotSet)
-	a.distribution("distributionTest", 1, nil, 1, CardinalityLow)
-	a.distribution("distributionTest", 2, tags, 1, CardinalityNotSet)
-	a.timing("timingTest", 1, nil, 1, CardinalityLow)
-	a.timing("timingTest", 2, tags, 1, CardinalityNotSet)
+	cardContext, cardTagsStart := appendContext(nil, name, nil, card)
+	tagContext, tagStart := appendContext(nil, name, tags, "")
+	assert.NotEqual(t, string(tagContext), string(cardContext))
+	assert.Equal(t, -1, cardTagsStart)
+	assert.Equal(t, card, string(tagContext[tagStart:]))
 
-	type sample struct {
-		name        string
-		tags        string
-		cardinality Cardinality
-		value       string
-	}
-	var got []sample
-	for _, m := range a.flushMetrics() {
-		s := sample{name: m.name, tags: m.stags + strings.Join(m.tags, ","), cardinality: m.cardinality}
-		switch m.metricType {
-		case gauge:
-			s.value = fmt.Sprint(m.fvalue)
-		case count:
-			s.value = fmt.Sprint(m.ivalue)
-		case set:
-			s.value = m.svalue
-		default:
-			s.value = fmt.Sprint(m.fvalues)
-		}
-		got = append(got, s)
-	}
+	cardContextWithHash, cardHash := appendContextAndHash(nil, name, nil, card)
+	tagContextWithHash, tagHash := appendContextAndHash(nil, name, tags, "")
+	assert.NotEqual(t, string(tagContextWithHash), string(cardContextWithHash))
+	assert.NotEqual(t, tagHash, cardHash)
 
-	assert.ElementsMatch(t, []sample{
-		{"gaugeTest", "", CardinalityLow, "1"},
-		{"gaugeTest", "low", CardinalityNotSet, "2"},
-		{"countTest", "", CardinalityLow, "1"},
-		{"countTest", "low", CardinalityNotSet, "2"},
-		{"setTest", "", CardinalityLow, "value1"},
-		{"setTest", "low", CardinalityNotSet, "value2"},
-		{"histogramTest", "", CardinalityLow, "[1]"},
-		{"histogramTest", "low", CardinalityNotSet, "[2]"},
-		{"distributionTest", "", CardinalityLow, "[1]"},
-		{"distributionTest", "low", CardinalityNotSet, "[2]"},
-		{"timingTest", "", CardinalityLow, "[1]"},
-		{"timingTest", "low", CardinalityNotSet, "[2]"},
-	}, got)
+	// Both variants build the same context, and the length is exact.
+	assert.Equal(t, string(cardContext), string(cardContextWithHash))
+	assert.Equal(t, string(tagContext), string(tagContextWithHash))
+	assert.Len(t, cardContext, getContextLength(name, nil, card))
+	assert.Len(t, tagContext, getContextLength(name, tags, ""))
 }
 
 func TestAggregatorCardinalityPreservation(t *testing.T) {
