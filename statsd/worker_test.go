@@ -272,6 +272,9 @@ func TestWorkerAggregateRetry(t *testing.T) {
 		// The first two values each fill a packet. The last cannot fit even
 		// in an empty packet, so replaying the batch would duplicate both.
 		{"oversized after split", [][]float64{{1, 2, 3.75}}, errBufferFull},
+		{"oversized first", [][]float64{{3.75, 1, 2}}, errBufferFull},
+		{"oversized between valid samples", [][]float64{{1, 3.75, 2}}, errBufferFull},
+		{"consecutive oversized samples", [][]float64{{1, 3.75, 4.25, 2}}, errBufferFull},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, s, w := initWorker(len(first))

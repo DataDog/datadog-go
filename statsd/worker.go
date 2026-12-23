@@ -66,16 +66,14 @@ func (w *worker) pullMetric() {
 
 func (w *worker) processMetric(m metric) error {
 	// Aggregated metrics are already sampled.
-	if m.metricType != distributionAggregated && m.metricType != histogramAggregated && m.metricType != timingAggregated {
-		if !shouldSample(m.rate, w.random, &w.randomLock) {
-			return nil
-		}
+	aggregated := m.metricType == distributionAggregated || m.metricType == histogramAggregated || m.metricType == timingAggregated
+	if !aggregated && !shouldSample(m.rate, w.random, &w.randomLock) {
+		return nil
 	}
 	w.Lock()
-	var err error
-	// Only retry if flushing can make room. An aggregate can already have
-	// queued a prefix before the next value fails on an empty buffer.
-	if err = w.writeMetricUnsafe(m); err == errBufferFull && len(w.buffer.bytes()) > 0 {
+	err := w.writeMetricUnsafe(m)
+	// Aggregates handle retries per sample. Never replay a partially written batch.
+	if !aggregated && err == errBufferFull {
 		w.flushUnsafe()
 		err = w.writeMetricUnsafe(m)
 	}
@@ -94,18 +92,29 @@ func (w *worker) writeAggregatedMetricUnsafe(m metric, metricSymbol []byte, prec
 		extraSize += len(t) + 1
 	}
 
-	for {
+	var skippedErr error
+	for globalPos < len(m.fvalues) {
 		pos, err := w.buffer.writeAggregated(metricSymbol, m.namespace, m.globalTags, m.name, m.fvalues[globalPos:], m.stags, extraSize, precision, rate, m.originDetection, w.containerID, m.cardinality)
-		if err == errPartialWrite {
-			// We successfully wrote part of the histogram metrics.
-			// We flush the current buffer and finish the histogram
-			// in a new one.
-			w.flushUnsafe()
+		switch err {
+		case nil:
+			return skippedErr
+		case errPartialWrite:
 			globalPos += pos
-		} else {
+			w.flushUnsafe()
+		case errBufferFull:
+			if len(w.buffer.bytes()) > 0 {
+				w.flushUnsafe()
+				continue
+			}
+			// This sample cannot fit even in an empty buffer. Report the
+			// error after writing any remaining samples that do fit.
+			skippedErr = err
+			globalPos++
+		default:
 			return err
 		}
 	}
+	return skippedErr
 }
 
 func (w *worker) writeMetricUnsafe(m metric) error {
