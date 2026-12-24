@@ -500,30 +500,55 @@ func TestAggregatorSampleNoTagsWithCardinality(t *testing.T) {
 		a.gauge("gaugeTest", 21, nil, CardinalityLow)
 		gauges := getAllGauges(a)
 		assert.Len(t, gauges, 1)
-		assert.Contains(t, gauges, "gaugeTest:low")
+		assert.Contains(t, gauges, "gaugeTest:low|")
 
 		a.count("countTest", 21, nil, CardinalityLow)
 		counts := getAllCounts(a)
 		assert.Len(t, counts, 1)
-		assert.Contains(t, counts, "countTest:low")
+		assert.Contains(t, counts, "countTest:low|")
 
 		a.set("setTest", "value1", nil, CardinalityLow)
 		sets := getAllSets(a)
 		assert.Len(t, sets, 1)
-		assert.Contains(t, sets, "setTest:low")
+		assert.Contains(t, sets, "setTest:low|")
 
 		a.histogram("histogramTest", 21, nil, 1, CardinalityLow)
 		assert.Len(t, a.histograms.values, 1)
-		assert.Contains(t, a.histograms.values, "histogramTest:low")
+		assert.Contains(t, a.histograms.values, "histogramTest:low|")
 
 		a.distribution("distributionTest", 21, nil, 1, CardinalityLow)
 		assert.Len(t, a.distributions.values, 1)
-		assert.Contains(t, a.distributions.values, "distributionTest:low")
+		assert.Contains(t, a.distributions.values, "distributionTest:low|")
 
 		a.timing("timingTest", 21, nil, 1, CardinalityLow)
 		assert.Len(t, a.timings.values, 1)
-		assert.Contains(t, a.timings.values, "timingTest:low")
+		assert.Contains(t, a.timings.values, "timingTest:low|")
 	}
+}
+
+// A metric sent with only a cardinality and the same metric sent with a tag
+// spelled like that cardinality must not share a context.
+func TestContextCardinalityDoesNotCollideWithTag(t *testing.T) {
+	name := "test.metric"
+	card := CardinalityLow.String()
+	tags := []string{card}
+
+	cardContext, cardTagsStart := appendContext(nil, name, nil, card)
+	tagContext, tagStart := appendContext(nil, name, tags, "")
+	assert.NotEqual(t, string(tagContext), string(cardContext))
+	assert.Equal(t, -1, cardTagsStart)
+	assert.Equal(t, card, string(tagContext[tagStart:]))
+
+	cardContextWithHash, cardHash := appendContextAndHash(nil, name, nil, card)
+	tagContextWithHash, tagHash := appendContextAndHash(nil, name, tags, "")
+	assert.NotEqual(t, string(tagContextWithHash), string(cardContextWithHash))
+	assert.NotEqual(t, tagHash, cardHash)
+
+	// Both variants build the same context, and the length is exact.
+	assert.Equal(t, string(cardContext), string(cardContextWithHash))
+	assert.Equal(t, string(tagContext), string(tagContextWithHash))
+	assert.Len(t, cardContext, getContextLength(name, nil, card))
+	assert.Len(t, tagContext, getContextLength(name, tags, ""))
 }
 
 func TestAggregatorCardinalityPreservation(t *testing.T) {
