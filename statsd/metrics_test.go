@@ -117,7 +117,7 @@ func TestSetMetricSample(t *testing.T) {
 
 func TestFlushUnsafeSetMetricSample(t *testing.T) {
 	s := newSetMetric("test", "value1", []string{"tag1", "tag2"}, CardinalityLow)
-	m := s.flushUnsafe()
+	m := s.flushUnsafe(nil)
 
 	require.Len(t, m, 1)
 
@@ -129,7 +129,7 @@ func TestFlushUnsafeSetMetricSample(t *testing.T) {
 
 	s.sample("value1")
 	s.sample("value2")
-	m = s.flushUnsafe()
+	m = s.flushUnsafe(nil)
 
 	sort.Slice(m, func(i, j int) bool {
 		return strings.Compare(m[i].svalue, m[j].svalue) != 1
@@ -146,6 +146,29 @@ func TestFlushUnsafeSetMetricSample(t *testing.T) {
 	assert.Equal(t, m[1].name, "test")
 	assert.Equal(t, m[1].tags, []string{"tag1", "tag2"})
 	assert.Equal(t, m[1].cardinality, CardinalityLow)
+}
+
+func TestFlushUnsafeSetMetricAppend(t *testing.T) {
+	s := newSetMetric("test", "value1", []string{"tag1"}, CardinalityLow)
+	s.sample("value2")
+	for _, capacity := range []int{1, 3} {
+		metrics := make([]metric, 1, capacity)
+		metrics[0] = metric{metricType: count, name: "prefix", ivalue: 42}
+		prefix := metrics[0]
+		original := &metrics[0]
+		got := s.flushUnsafe(metrics)
+		require.Len(t, got, 3)
+		assert.Equal(t, prefix, got[0])
+		if capacity == 3 {
+			assert.Same(t, original, &got[0])
+		}
+		assert.ElementsMatch(t, []metric{
+			{metricType: set, name: "test", svalue: "value1", tags: []string{"tag1"}, rate: 1, cardinality: CardinalityLow},
+			{metricType: set, name: "test", svalue: "value2", tags: []string{"tag1"}, rate: 1, cardinality: CardinalityLow},
+		}, got[1:])
+		assert.Equal(t, got, (&setMetric{}).flushUnsafe(got))
+	}
+	assert.Nil(t, (&setMetric{}).flushUnsafe(nil))
 }
 
 func TestNewHistogramMetric(t *testing.T) {
