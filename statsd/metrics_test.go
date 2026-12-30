@@ -251,6 +251,21 @@ func TestTimingMetricSample(t *testing.T) {
 	assert.Equal(t, s.cardinality, CardinalityLow)
 }
 
+func TestBufferedMetricCombinesSampleRateAndReservoirLimit(t *testing.T) {
+	// Only values that passed the caller's sample rate reach the reservoir.
+	s := newHistogramMetric("latency", 1, "", 2, 0.5, CardinalityNotSet)
+	r := rand.New(rand.NewSource(1))
+	var lock sync.Mutex
+	s.maybeKeepSample(2, r, &lock)
+	assert.Equal(t, 0.5, s.flushUnsafe().rate)
+
+	s.maybeKeepSample(3, r, &lock)
+	s.maybeKeepSample(4, r, &lock)
+	m := s.flushUnsafe()
+	assert.Len(t, m.fvalues, 2)
+	assert.Equal(t, 0.25, m.rate)
+}
+
 func TestMaybeKeepSampleReplacesWithProbabilityOneOverK(t *testing.T) {
 	// With maxSamples = 1, the reservoir is full as soon as the founding
 	// sample lands, so the very next sample (k=2) must replace it with

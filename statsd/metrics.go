@@ -137,8 +137,7 @@ type bufferedMetric struct {
 	data []float64
 	// Total stored samples (after sampling)
 	storedSamples int64
-	// Total number of observed samples (before sampling). This is used to keep
-	// the sampling rate correct.
+	// Number of samples that reached the reservoir after user sampling.
 	totalSamples int64
 
 	name string
@@ -193,18 +192,12 @@ func (s *bufferedMetric) maybeKeepSample(v float64, rand *rand.Rand, randLock *s
 	}
 }
 
-
 func (s *bufferedMetric) flushUnsafe() metric {
-	totalSamples := s.totalSamples
-	var rate float64
-
-	// If the user had a specified rate send it because we don't know better.
-	// This code should be removed once we can also remove the early return at the top of
-	// `bufferedMetricContexts.sample`
-	if s.specifiedRate != 1.0 {
-		rate = s.specifiedRate
-	} else {
-		rate = float64(s.storedSamples) / float64(totalSamples)
+	// The reservoir only sees values that passed the caller's sampling step.
+	// Its retention fraction therefore applies on top of the observed rate.
+	rate := s.specifiedRate
+	if s.storedSamples < s.totalSamples {
+		rate *= float64(s.storedSamples) / float64(s.totalSamples)
 	}
 
 	return metric{
