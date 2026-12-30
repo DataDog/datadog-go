@@ -107,13 +107,15 @@ func (s *setMetric) sample(v string) {
 
 // Sets are aggregated on the agent side too. We flush the keys so a set from
 // multiple application can be correctly aggregated on the agent side.
-func (s *setMetric) flushUnsafe() []metric {
-	if len(s.data) == 0 {
-		return nil
+func (s *setMetric) flushUnsafe(metrics []metric) []metric {
+	// Extend the final flush slice once, rather than allocating and then
+	// copying a temporary slice for every set context.
+	i := len(metrics)
+	if len(s.data) <= cap(metrics)-i {
+		metrics = metrics[:i+len(s.data)]
+	} else {
+		metrics = append(metrics, make([]metric, len(s.data))...)
 	}
-
-	metrics := make([]metric, len(s.data))
-	i := 0
 	for value := range s.data {
 		metrics[i] = metric{
 			metricType:  set,
