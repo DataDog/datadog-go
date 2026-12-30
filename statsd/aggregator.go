@@ -192,7 +192,7 @@ func (a *aggregator) flushMetrics() []metric {
 		shard.sets = nil
 		shard.Unlock()
 		for _, s := range sets {
-			metrics = append(metrics, s.flushUnsafe()...)
+			metrics = s.flushUnsafe(metrics)
 		}
 		atomic.AddUint64(&a.nbContextSet, uint64(len(sets)))
 	}
