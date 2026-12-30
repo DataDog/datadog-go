@@ -245,6 +245,37 @@ func TestCloneWithExtraOptions(t *testing.T) {
 	assert.Len(t, cloneClient.options, 3)
 }
 
+func TestCloneWithExtraOptionsIsolatesClientSlices(t *testing.T) {
+	old, exists := os.LookupEnv("DD_ENV")
+	if exists {
+		defer os.Setenv("DD_ENV", old)
+	} else {
+		defer os.Unsetenv("DD_ENV")
+	}
+	require.NoError(t, os.Setenv("DD_ENV", "original"))
+
+	tags := make([]string, 1, 8)
+	tags[0] = "source:test"
+	client, err := NewEx("localhost:8125", WithoutTelemetry(), WithTags(tags))
+	require.NoError(t, err)
+	defer client.Close()
+
+	// Force spare capacity regardless of the runtime's slice growth policy.
+	opts := make([]Option, len(client.options)+1)
+	copy(opts, client.options)
+	client.options = opts[:len(client.options)]
+
+	require.NoError(t, os.Setenv("DD_ENV", "clone"))
+	clone, err := CloneWithExtraOptionsEx(client, WithNamespace("worker"))
+	require.NoError(t, err)
+	defer clone.Close()
+
+	assert.Nil(t, opts[len(client.options)])
+	assert.Contains(t, client.tags, "env:original")
+	assert.Contains(t, clone.tags, "env:clone")
+	assert.Empty(t, tags[:cap(tags)][1])
+}
+
 func TestCloneWithExtraOptionsAddressFromEnvironment(t *testing.T) {
 	hostInitialValue, hostInitiallySet := os.LookupEnv(agentHostEnvVarName)
 	if hostInitiallySet {

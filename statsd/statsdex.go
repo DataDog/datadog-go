@@ -457,14 +457,15 @@ func CloneWithExtraOptionsEx(c *ClientEx, options ...Option) (*ClientEx, error) 
 	if c.addrOption == "" {
 		return nil, fmt.Errorf("can't clone client with no addrOption")
 	}
-	opt := append(c.options, options...)
+	// Concurrent clones must not append into the same backing array.
+	opt := append(c.options[:len(c.options):len(c.options)], options...)
 	return NewEx(c.addrOption, opt...)
 }
 
 func newWithWriter(w Transport, o *Options, writerName string) (*ClientEx, error) {
 	c := ClientEx{
 		namespace:             o.namespace,
-		tags:                  o.tags,
+		tags:                  copySlice(o.tags),
 		telemetry:             &statsdTelemetry{},
 		errorOnBlockedChannel: o.channelModeErrorsWhenFull,
 		errorHandler:          o.errorHandler,
